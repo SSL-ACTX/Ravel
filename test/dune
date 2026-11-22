@@ -1,0 +1,8 @@
+(tests
+ (names test_phase1 test_phase2 test_phase3)
+ (libraries ravel_kernel unix))
+
+(test
+ (name test_phase4)
+ (deps ../bin/main.exe)
+ (libraries ravel_kernel ravel_std unix))

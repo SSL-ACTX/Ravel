@@ -1,0 +1,16 @@
+(library
+ (name ravel_kernel)
+ (public_name ravel.kernel)
+ (libraries unix)
+ (foreign_stubs
+  (language c)
+  (names blake3 blake3_dispatch blake3_portable blake3_stub proc_stub)
+  (flags
+   (:standard
+    -O3
+    -D_GNU_SOURCE
+    -DBLAKE3_NO_SSE2
+    -DBLAKE3_NO_SSE41
+    -DBLAKE3_NO_AVX2
+    -DBLAKE3_NO_AVX512
+    -DBLAKE3_USE_NEON=0))))

@@ -1,0 +1,7 @@
+(env
+ (dev
+  (ocamlopt_flags (:standard -ccopt -s)))
+ (release
+  (ocamlopt_flags (:standard -O3 -ccopt -s)))
+ (static
+  (ocamlopt_flags (:standard -ccopt -static -ccopt -s))))

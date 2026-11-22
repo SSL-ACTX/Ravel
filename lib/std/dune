@@ -1,0 +1,4 @@
+(library
+ (name ravel_std)
+ (public_name ravel.std)
+ (libraries ravel_kernel unix))
