@@ -1,0 +1,42 @@
+(executable
+ (name gen_sdk)
+ (modules gen_sdk))
+
+(rule
+ (target embedded_sdk.ml)
+ (deps
+  gen_sdk.exe
+  ../lib/kernel/blake3.h
+  ../lib/kernel/blake3_impl.h
+  ../lib/kernel/blake3.c
+  ../lib/kernel/blake3_dispatch.c
+  ../lib/kernel/blake3_portable.c
+  ../lib/kernel/blake3_stub.c
+  ../lib/kernel/proc_stub.c
+  ../lib/kernel/digest.mli ../lib/kernel/digest.ml
+  ../lib/kernel/proc.mli ../lib/kernel/proc.ml
+  ../lib/kernel/artifact.mli ../lib/kernel/artifact.ml
+  ../lib/kernel/effects.mli ../lib/kernel/effects.ml
+  ../lib/kernel/cas.mli ../lib/kernel/cas.ml
+  ../lib/kernel/trace.mli ../lib/kernel/trace.ml
+  ../lib/kernel/mem.mli ../lib/kernel/mem.ml
+  ../lib/kernel/sched.mli ../lib/kernel/sched.ml
+  ../lib/kernel/handlers.mli ../lib/kernel/handlers.ml
+  ../lib/kernel/driver.mli ../lib/kernel/driver.ml
+  ../lib/std/fs.mli ../lib/std/fs.ml
+  ../lib/std/env.mli ../lib/std/env.ml
+  ../lib/std/cc.mli ../lib/std/cc.ml
+  ../lib/std/ocaml.mli ../lib/std/ocaml.ml
+  ../lib/std/fstar.mli ../lib/std/fstar.ml
+  ../lib/std/rocq.mli ../lib/std/rocq.ml
+  ../lib/std/cadical.mli ../lib/std/cadical.ml
+  ../lib/std/cargo.mli ../lib/std/cargo.ml)
+ (action
+  (with-stdout-to %{target}
+   (run ./gen_sdk.exe %{deps}))))
+
+(executable
+ (name main)
+ (public_name ravel)
+ (modules embedded_sdk docs main)
+ (libraries ravel_kernel ravel_std unix))

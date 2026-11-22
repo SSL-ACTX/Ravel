@@ -1,0 +1,6 @@
+tmp
+_build
+.cache
+dist
+.swt_env
+*.xml
