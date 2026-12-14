@@ -149,6 +149,84 @@ type run_result = {
   execs_run : int;
 }
 
+let is_volatile_env_var k =
+  k = "_" || k = "OLDPWD" || k = "PWD" || k = "SHLVL"
+  || k = "TERM" || k = "COLORTERM" || k = "TTY" || k = "WINDOWID"
+  || k = "PAGER" || k = "EDITOR" || k = "VISUAL"
+  || k = "GIT_PAGER" || k = "GIT_EDITOR" || k = "LESS"
+  || k = "MANPATH" || k = "LOGDIR" || k = "LOGNAME"
+  || k = "HOST" || k = "HOSTNAME" || k = "DEFAULT_USER" || k = "ZSH"
+  || k = "OPAM_LAST_ENV" || k = "OPAMNOENVNOTICE"
+  || k = "CARGO_BUILD_JOBS"
+  || k = "HISTFILE" || k = "HISTSIZE" || k = "SAVEHIST"
+  || k = "LS_COLORS" || k = "LSCOLORS" || k = "EZA_COLORS" || k = "GREP_COLORS"
+  || k = "NO_COLOR" || k = "CLICOLOR" || k = "CLICOLOR_FORCE" || k = "FORCE_COLOR"
+  || k = "CARGO_TERM_COLOR"
+  || k = "PS1" || k = "RPROMPT"
+  || k = "DISPLAY" || k = "WAYLAND_DISPLAY" || k = "SESSION_MANAGER"
+  || k = "DBUS_SESSION_BUS_ADDRESS" || k = "XDG_RUNTIME_DIR"
+  || String.starts_with ~prefix:"SHELL" k
+  || String.starts_with ~prefix:"TERMUX_" k
+  || String.starts_with ~prefix:"TERM_" k
+  || String.starts_with ~prefix:"ITERM_" k
+  || String.starts_with ~prefix:"STARSHIP_" k
+  || String.starts_with ~prefix:"ANTIGRAVITY_" k
+  || String.starts_with ~prefix:"GEMINI_" k
+  || String.starts_with ~prefix:"CLAUDE_" k
+  || String.starts_with ~prefix:"OPENAI_" k
+  || String.starts_with ~prefix:"SSH_" k
+  || String.starts_with ~prefix:"TMUX" k
+  || String.starts_with ~prefix:"XDG_SESSION_" k
+  || k = "RAVEL_DRIVER_EPOCH" || k = "RAVEL_SHARED_CAS"
+  || k = "RAVEL_PERMA" || k = "RAVEL_PERMA_DIR" || k = "RAVEL_REFRESH_PERMA"
+  || String.starts_with ~prefix:"CAUSM_" k
+  || String.starts_with ~prefix:"ANDROID_SOCKET_" k
+  || String.ends_with ~suffix:"_PID" k
+
+let is_significant_env_var k =
+  if is_volatile_env_var k then false
+  else
+    k = "PATH" || k = "HOME" || k = "TMPDIR" || k = "TMP" || k = "TEMP"
+    || k = "USER" || k = "LANG" || k = "PREFIX"
+    || k = "LD_LIBRARY_PATH" || k = "LD_PRELOAD"
+    || k = "CC" || k = "CXX" || k = "AR" || k = "LD" || k = "AS"
+    || k = "RANLIB" || k = "NM" || k = "STRIP" || k = "OBJCOPY"
+    || k = "CFLAGS" || k = "CXXFLAGS" || k = "CPPFLAGS" || k = "LDFLAGS"
+    || k = "CPATH" || k = "C_INCLUDE_PATH" || k = "CPLUS_INCLUDE_PATH"
+    || k = "LIBRARY_PATH" || k = "SYSROOT" || k = "SDKROOT"
+    || k = "OPAM_SWITCH_PREFIX"
+    || k = "XDG_CACHE_HOME" || k = "XDG_CONFIG_HOME"
+    || k = "XDG_DATA_HOME" || k = "XDG_STATE_HOME"
+    || String.starts_with ~prefix:"LC_" k
+    || String.starts_with ~prefix:"DYLD_" k
+    || String.starts_with ~prefix:"PKG_CONFIG_" k
+    || String.starts_with ~prefix:"CC_" k
+    || String.starts_with ~prefix:"CXX_" k
+    || String.starts_with ~prefix:"AR_" k
+    || String.starts_with ~prefix:"CFLAGS_" k
+    || String.starts_with ~prefix:"CXXFLAGS_" k
+    || String.starts_with ~prefix:"LDFLAGS_" k
+    || String.starts_with ~prefix:"OCAML" k
+    || String.starts_with ~prefix:"CAML" k
+    || String.starts_with ~prefix:"DUNE_" k
+    || String.starts_with ~prefix:"FSTAR_" k
+    || String.starts_with ~prefix:"KRML_" k
+    || String.starts_with ~prefix:"PULSE_" k
+    || String.starts_with ~prefix:"CUSTARD_" k
+    || String.starts_with ~prefix:"Z3_" k
+    || String.starts_with ~prefix:"CARGO_" k
+    || String.starts_with ~prefix:"RUST" k
+    || String.starts_with ~prefix:"PYO3_" k
+    || String.starts_with ~prefix:"ANDROID_NDK" k
+    || String.starts_with ~prefix:"ANDROID_HOME" k
+    || String.starts_with ~prefix:"ANDROID_SDK" k
+    || String.starts_with ~prefix:"ANDROID_API" k
+    || String.starts_with ~prefix:"TARGET" k
+    || String.starts_with ~prefix:"PYTHON" k
+    || String.starts_with ~prefix:"GO" k
+    || String.starts_with ~prefix:"CGO_" k
+    || String.starts_with ~prefix:"NODE_" k
+
 let compiler_tools : string list ref = ref [
   "ocamlopt"; "ocamlc"; "ocamlfind"; "clang"; "gcc"; "cc"; "ar"; "cargo"; "rustc"
 ]
@@ -165,6 +243,44 @@ type exec_hook = {
 
 let exec_hooks : exec_hook list ref = ref []
 let register_exec_hook h = exec_hooks := !exec_hooks @ [h]
+
+let contains_sub s sub =
+  let sl = String.length s in
+  let pl = String.length sub in
+  if pl = 0 then true
+  else if pl > sl then false
+  else
+    let rec loop i =
+      if i + pl > sl then false
+      else if String.sub s i pl = sub then true
+      else loop (i + 1)
+    in
+    loop 0
+
+let is_ephemeral_path_entry dir =
+  dir = ""
+  || contains_sub dir "/.gemini/"
+  || contains_sub dir "/.antigravity/"
+  || contains_sub dir "/.claude/"
+  || contains_sub dir "/.codex/"
+
+let normalize_path_value p =
+  let seen = Hashtbl.create 16 in
+  String.split_on_char ':' p
+  |> List.filter (fun dir ->
+    if is_ephemeral_path_entry dir || Hashtbl.mem seen dir then false
+    else begin
+      Hashtbl.replace seen dir ();
+      true
+    end)
+  |> String.concat ":"
+
+let canonical_significant_env env =
+  List.filter_map (fun (k, v) ->
+    if not (is_significant_env_var k) then None
+    else if k = "PATH" then Some (k, normalize_path_value v)
+    else Some (k, v)
+  ) env
 
 let compute_exec_key (s : Effects.exec_spec) =
   let b = Digest.Builder.create "EXEC_V3" in
@@ -186,18 +302,13 @@ let compute_exec_key (s : Effects.exec_spec) =
         Digest.Builder.add_digest b (Digest.file resolved_arg)
       end
   ) s.args;
-  let clean_env =
-    List.filter (fun (k, _) ->
-      k <> "RAVEL_DRIVER_EPOCH" && k <> "RAVEL_SHARED_CAS"
-      && not (String.starts_with ~prefix:"PWD" k)
-      && not (String.starts_with ~prefix:"OLDPWD" k)
-      && not (String.starts_with ~prefix:"SHLVL" k)
-      && not (String.starts_with ~prefix:"_" k)
-    ) s.env
-  in
+  let clean_env = canonical_significant_env s.env in
   Digest.Builder.add_kv_sorted b clean_env;
   Digest.Builder.add_opt_str b s.cwd;
   Digest.Builder.add_opt_str b s.stdin;
+  (match s.stdout_to with
+  | None -> ()
+  | Some p -> Digest.Builder.add_str b "STDOUT_TO"; Digest.Builder.add_str b p);
   Digest.Builder.add_int b (List.length s.inputs);
   List.iter (fun (a : Artifact.t) ->
     Digest.Builder.add_str b a.path;
@@ -232,20 +343,15 @@ let compute_exec_fingerprint (s : Effects.exec_spec) exec_key : exec_fingerprint
   Digest.Builder.add_str b_prog prog_sig;
   let b_args = Digest.Builder.create "FP_ARGS" in
   Digest.Builder.add_str_list b_args s.args;
-  let clean_env =
-    List.filter (fun (k, _) ->
-      k <> "RAVEL_DRIVER_EPOCH" && k <> "RAVEL_SHARED_CAS"
-      && not (String.starts_with ~prefix:"PWD" k)
-      && not (String.starts_with ~prefix:"OLDPWD" k)
-      && not (String.starts_with ~prefix:"SHLVL" k)
-      && not (String.starts_with ~prefix:"_" k)
-    ) s.env
-  in
+  let clean_env = canonical_significant_env s.env in
   let b_env = Digest.Builder.create "FP_ENV" in
   Digest.Builder.add_kv_sorted b_env clean_env;
   let b_misc = Digest.Builder.create "FP_MISC" in
   Digest.Builder.add_opt_str b_misc s.cwd;
   Digest.Builder.add_opt_str b_misc s.stdin;
+  (match s.stdout_to with
+  | None -> ()
+  | Some p -> Digest.Builder.add_str b_misc "STDOUT_TO"; Digest.Builder.add_str b_misc p);
   Digest.Builder.add_str_list b_misc s.outputs;
   {
     fp_exec_key = exec_key;
@@ -426,7 +532,7 @@ let apply_filter_opt fn_opt text =
       | [] -> ""
       | kept -> String.concat "\n" kept ^ "\n"
 
-let run ?(config = default_config ()) ?(shared_dir = Trace.shared_dir ()) ?(force_tags = []) ?on_event ?(should_abort = fun () -> false) reg root_key =
+let run ?(config = default_config ()) ?(shared_dir = Trace.shared_dir ()) ?(force_tags = []) ?(force = false) ?(force_targets = []) ?on_event ?(should_abort = fun () -> false) reg root_key =
   Digest.with_stat_cache ~state_dir:config.state_dir (fun () ->
   let run_t0 = Unix.gettimeofday () in
   let flight_lines : string list ref = ref [] in
@@ -472,6 +578,34 @@ let run ?(config = default_config ()) ?(shared_dir = Trace.shared_dir ()) ?(forc
   in
   Trace.sync_rules_epoch trace exe_epoch;
   let blevel_tbl = Trace.compute_blevels trace in
+
+  let contains_sub s sub =
+    let slen = String.length s in
+    let sublen = String.length sub in
+    if sublen = 0 then true
+    else if sublen > slen then false
+    else
+      let rec loop i =
+        if i + sublen > slen then false
+        else if String.sub s i sublen = sub then true
+        else loop (i + 1)
+      in
+      loop 0
+  in
+  let is_forced_key k =
+    if force_targets <> [] then
+      List.exists (fun target ->
+        k = target
+        || String.starts_with ~prefix:"__cli_" k
+        || (String.contains target ':' &&
+            let colon = String.index target ':' in
+            let suffix = String.sub target (colon + 1) (String.length target - colon - 1) in
+            suffix <> "" && contains_sub k suffix)
+      ) force_targets
+    else if force then
+      k = root_key || String.starts_with ~prefix:"__cli_" k
+    else false
+  in
 
   let memo : (string, node_state) Hashtbl.t = Hashtbl.create 64 in
   let deps_by_rule : (string, Trace.dep_obs list) Hashtbl.t = Hashtbl.create 64 in
@@ -582,7 +716,7 @@ let run ?(config = default_config ()) ?(shared_dir = Trace.shared_dir ()) ?(forc
               Some
                 (fun (k : (a, unit) continuation) ->
                   let exec_key = compute_exec_key spec in
-                  let force_this = List.mem spec.tag force_tags in
+                  let force_this = is_forced_key rule_key || List.mem spec.tag force_tags in
                   let local_hit =
                     if force_this then None else
                     (match Trace.find_exec trace exec_key with
@@ -814,10 +948,14 @@ let run ?(config = default_config ()) ?(shared_dir = Trace.shared_dir ()) ?(forc
             with exn -> finish_err exn)
           finish_err
     in
-    let force_rule = force_tags <> [] && (String.starts_with ~prefix:"test:" key || key = "test" || key = "tests") in
-    match (if force_rule || String.starts_with ~prefix:"__cli_" key then None else Trace.find_rule trace key) with
+    let force_rule =
+      is_forced_key key
+      || (force_tags <> [] && (String.starts_with ~prefix:"test:" key || key = "test" || key = "tests"))
+    in
+    let stale_rule = Trace.is_rule_stale trace key in
+    match (if force_rule || stale_rule || String.starts_with ~prefix:"__cli_" key then None else Trace.find_rule trace key) with
     | None ->
-      trace_log "RULE-MISS" key "no trace record";
+      trace_log "RULE-MISS" key (if stale_rule then "manifest changed (stale epoch)" else "no trace record");
       run_fresh ()
     | Some cached_rec ->
       let val_obs_ref = ref [] in
@@ -947,8 +1085,9 @@ let run ?(config = default_config ()) ?(shared_dir = Trace.shared_dir ()) ?(forc
     List.iter
       (fun (ap : active_proc) ->
         let new_out, new_err = Proc.read_new_output ap.handle in
-        if new_out <> "" || new_err <> "" then begin
-          let out_f = apply_filter_opt ap.spec.filter_out new_out in
+        let stream_out = if Option.is_some ap.spec.stdout_to then "" else new_out in
+        if stream_out <> "" || new_err <> "" then begin
+          let out_f = apply_filter_opt ap.spec.filter_out stream_out in
           let err_f = apply_filter_opt ap.spec.filter_out new_err in
           if out_f <> "" || err_f <> "" then
             emit (Exec_output { tag = ap.spec.tag; outputs = ap.spec.outputs; stdout = out_f; stderr = err_f })
@@ -969,8 +1108,9 @@ let run ?(config = default_config ()) ?(shared_dir = Trace.shared_dir ()) ?(forc
           (match check_res with
           | Ok () ->
             let fin_out, fin_err = Proc.read_new_output ap.handle in
-            if fin_out <> "" || fin_err <> "" then begin
-              let out_f = apply_filter_opt ap.spec.filter_out fin_out in
+            let stream_out = if Option.is_some ap.spec.stdout_to then "" else fin_out in
+            if stream_out <> "" || fin_err <> "" then begin
+              let out_f = apply_filter_opt ap.spec.filter_out stream_out in
               let err_f = apply_filter_opt ap.spec.filter_out fin_err in
               if out_f <> "" || err_f <> "" then
                 emit (Exec_output { tag = ap.spec.tag; outputs = ap.spec.outputs; stdout = out_f; stderr = err_f })
@@ -984,6 +1124,17 @@ let run ?(config = default_config ()) ?(shared_dir = Trace.shared_dir ()) ?(forc
               peak_rss_kb;
             });
             (try
+              (match ap.spec.stdout_to with
+              | None -> ()
+              | Some out_p ->
+                ensure_parent_dirs out_p;
+                let tmp = out_p ^ Printf.sprintf ".tmp.%d" (Unix.getpid ()) in
+                (try
+                  Out_channel.with_open_bin tmp (fun oc -> output_string oc stdout);
+                  Unix.rename tmp out_p
+                 with exn ->
+                  (try Unix.unlink tmp with Unix.Unix_error _ -> ());
+                  raise exn));
               let arts = List.map Artifact.of_path ap.spec.outputs in
               let cutoff =
                 match ap.spec.cutoff_fn with

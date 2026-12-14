@@ -794,7 +794,11 @@ let main reg ~default_target =
   let verbosity = ref Normal in
   let trace_mode = ref false in
   let list_tests = ref false in
-  let force = ref false in
+  let force = ref (
+    match Sys.getenv_opt "CAUSM_FORCE" with
+    | Some ("1" | "true" | "yes") -> true
+    | _ -> false
+  ) in
   let strict = ref false in
   let deep = ref false in
   let fail_reg = ref None in
@@ -886,7 +890,8 @@ let main reg ~default_target =
           Sched.add_phony reg synth targets;
           synth, String.concat ", " targets
       in
-      let res = Sched.run ~config ~on_event reg run_target in
+      let force_targets = if !force then targets else [] in
+      let res = Sched.run ~config ~force_targets ~on_event reg run_target in
       flush_line_buf ();
       clear_status ();
       let dt = Unix.gettimeofday () -. t0 in

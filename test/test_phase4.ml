@@ -1139,6 +1139,110 @@ exit 1
   assert (not (Driver.contains_sub out "▸ test_beta:"));
   Printf.printf "[PASS] test_grouped_test_failures\n%!"
 
+let test_manifest_edit_preserves_other_rules_cache () =
+  let dir = Filename.temp_dir "ravel_p4_epoch_gc_" "" in
+  let ravel_dir = Filename.concat dir "ravel" in
+  Unix.mkdir ravel_dir 0o755;
+  let helper_ml = Filename.concat ravel_dir "helper.ml" in
+  let ravel_ml = Filename.concat dir "Ravel.ml" in
+  write_file (Filename.concat dir "in_a.txt") "aaa";
+  write_file (Filename.concat dir "in_b.txt") "bbb";
+  write_file helper_ml "let tag_a = \"v1\"\n";
+  let body = String.concat "\n" [
+    "open Ravel_kernel";
+    "open Ravel_std";
+    "let () =";
+    "  let reg = Sched.create_registry () in";
+    "  let env = Env.inherit_vars [\"PATH\"] in";
+    "  Sched.add_rule reg \"a\" (fun () ->";
+    "    List.hd (Effects.exec ~tag:\"a\" ~env ~inputs:[Artifact.of_file \"in_a.txt\"]";
+    "      ~outputs:[\"out_a.txt\"] \"sh\" [\"-c\"; Printf.sprintf \"echo 1 >> runs_a.txt; printf %s > out_a.txt\" Helper.tag_a]));";
+    "  Sched.add_rule reg \"b\" (fun () ->";
+    "    List.hd (Effects.exec ~tag:\"b\" ~env ~inputs:[Artifact.of_file \"in_b.txt\"]";
+    "      ~outputs:[\"out_b.txt\"] \"sh\" [\"-c\"; \"echo 1 >> runs_b.txt; cp in_b.txt out_b.txt\"]));";
+    "  Driver.main reg ~default_target:\"a\"";
+  ] in
+  write_file ravel_ml (body ^ "\n");
+  let ravel_bin = Filename.concat (Sys.getcwd ()) "../bin/main.exe" in
+  let run_ok args =
+    let cmd =
+      Printf.sprintf "cd %s && NO_COLOR=1 %s --fast --no-shared-cas %s >/dev/null 2>&1"
+        (Filename.quote dir) (Filename.quote ravel_bin) args
+    in
+    assert (Sys.command cmd = 0)
+  in
+  run_ok "build a b";
+  assert (read_file (Filename.concat dir "out_a.txt") = "v1");
+  assert (read_file (Filename.concat dir "out_b.txt") = "bbb");
+  assert (String.trim (read_file (Filename.concat dir "runs_b.txt")) = "1");
+  (* Edit ravel/helper.ml and rebuild ONLY target a (which triggers gc ~prune:true) *)
+  write_file helper_ml "let tag_a = \"v2\"\n";
+  run_ok "build a";
+  assert (read_file (Filename.concat dir "out_a.txt") = "v2");
+  (* Target b must NOT have been pruned from trace/CAS: rebuilding b must be 0 execs *)
+  Unix.unlink (Filename.concat dir "out_b.txt");
+  run_ok "build b";
+  assert (read_file (Filename.concat dir "out_b.txt") = "bbb");
+  assert (String.trim (read_file (Filename.concat dir "runs_b.txt")) = "1");
+  Printf.printf "[PASS] test_manifest_edit_preserves_other_rules_cache\n%!"
+
+let test_fstar_locate_lib_and_file () =
+  let dir = Filename.temp_dir "ravel_p4_loc_" "" in
+  let bin_dir = Filename.concat dir "bin" in
+  let inc_dir = Filename.concat dir "inc" in
+  let calls_file = Filename.concat dir "loc.calls" in
+  let out_file = Filename.concat dir "loc.out" in
+  Fs.mkdir_p bin_dir;
+  Fs.mkdir_p inc_dir;
+  write_file calls_file "";
+  let fake_fstar = Filename.concat bin_dir "fstar.exe" in
+  write_file fake_fstar (Printf.sprintf {|#!/bin/sh
+echo x >> %s
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --locate_lib) echo "/opt/fake/lib/fstar"; exit 0 ;;
+    --locate_file)
+      target="$2"
+      if [ -f %s/"$target" ]; then
+        echo %s/"$target"
+        exit 0
+      fi
+      exit 1 ;;
+    *) shift ;;
+  esac
+done
+exit 1
+|} (Filename.quote calls_file) (Filename.quote inc_dir) (Filename.quote inc_dir));
+  Unix.chmod fake_fstar 0o755;
+
+  let env = Env.inherit_vars ["PATH"; "TMPDIR"] |> Env.prepend_path "PATH" bin_dir in
+  let state_dir = Filename.concat dir ".ravel" in
+  let config = Sched.default_config ~state_dir () in
+  let mk_reg () =
+    let reg = Sched.create_registry () in
+    Sched.add_rule reg "loc" (fun () ->
+      let lib = Fstar.locate_lib ~env () in
+      let found = Option.value (Fstar.locate_file ~env ~includes:[inc_dir] "Foo.fsti") ~default:"NONE" in
+      Effects.exec1 ~tag:"loc" ~stdout_to:out_file ~out:out_file "printf" ["%s|%s" ; lib ; found]);
+    reg
+  in
+
+  let r1 = Sched.run ~config ~shared_dir:None (mk_reg ()) "loc" in
+  assert (r1.execs_run = 1);
+  assert (read_file out_file = "/opt/fake/lib/fstar|NONE");
+  let c1 = String.length (read_file calls_file) in
+  assert (c1 = 4);
+
+  let r2 = Sched.run ~config ~shared_dir:None (mk_reg ()) "loc" in
+  assert (r2.execs_run = 0);
+  assert (String.length (read_file calls_file) = c1);
+
+  write_file (Filename.concat inc_dir "Foo.fsti") "module Foo\n";
+  let r3 = Sched.run ~config ~shared_dir:None (mk_reg ()) "loc" in
+  assert (r3.execs_run = 1);
+  assert (read_file out_file = "/opt/fake/lib/fstar|" ^ Filename.concat inc_dir "Foo.fsti");
+  Printf.printf "[PASS] test_fstar_locate_lib_and_file\n%!"
+
 let () =
   test_cargo_stdlib ();
   test_fstar_krml_helpers ();
@@ -1164,4 +1268,6 @@ let () =
   test_ravel_test_fstar_diag_rendering ();
   test_cc_stdlib ();
   test_multifile_ravel_manifest ();
-  test_grouped_test_failures ()
+  test_grouped_test_failures ();
+  test_manifest_edit_preserves_other_rules_cache ();
+  test_fstar_locate_lib_and_file ()

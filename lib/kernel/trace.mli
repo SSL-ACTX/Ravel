@@ -66,6 +66,7 @@ val record_exec : t -> exec_record -> unit
 val record_oracle : t -> oracle_record -> unit
 val record_queries : t -> Digest.t -> query_stat list -> unit
 val sync_rules_epoch : t -> string -> unit
+val is_rule_stale : t -> string -> bool
 val compact : t -> unit
 val load_readonly : string -> t
 val load_baseline : string -> t option

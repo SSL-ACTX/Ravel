@@ -13,10 +13,7 @@ let current () =
 
 let sanitized ?(extra_volatile = []) () =
   let is_volatile k =
-    k = "_" || k = "OLDPWD" || k = "PWD" || k = "SHLVL"
-    || String.starts_with ~prefix:"SHELL_CMD" k
-    || String.starts_with ~prefix:"TERMUX_APP" k
-    || String.ends_with ~suffix:"_PID" k
+    Sched.is_volatile_env_var k
     || List.mem k extra_volatile
   in
   current () |> List.filter (fun (k, _) -> not (is_volatile k))

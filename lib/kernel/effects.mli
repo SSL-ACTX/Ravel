@@ -6,6 +6,7 @@ type exec_spec = {
   env : (string * string) list;
   cwd : string option;
   stdin : string option;
+  stdout_to : string option;
   inputs : Artifact.t list;
   outputs : string list;
   cutoff_fn : (Artifact.t list -> Digest.t option) option;
@@ -23,6 +24,7 @@ type _ Effect.t +=
   | Oracle : { id : string; input : string; persist : bool; fn : unit -> string } -> string Effect.t
   | Par : (unit -> 'a) list -> 'a list Effect.t
 
+val is_volatile_env_var : string -> bool
 val need : string -> Artifact.t
 val need_cutoff : string -> Artifact.t
 val read_file : string -> string
@@ -33,6 +35,7 @@ val exec :
   ?env:(string * string) list ->
   ?cwd:string ->
   ?stdin:string ->
+  ?stdout_to:string ->
   ?inputs:Artifact.t list ->
   ?cutoff_fn:(Artifact.t list -> Digest.t option) ->
   ?mem_hint_kb:int ->
@@ -48,6 +51,7 @@ val exec1 :
   ?env:(string * string) list ->
   ?cwd:string ->
   ?stdin:string ->
+  ?stdout_to:string ->
   ?inputs:Artifact.t list ->
   ?cutoff_fn:(Artifact.t list -> Digest.t option) ->
   ?mem_hint_kb:int ->

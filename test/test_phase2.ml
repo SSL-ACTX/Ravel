@@ -684,6 +684,51 @@ let test_expect_fail () =
   assert (Driver.contains_sub err_msg "other");
   Printf.printf "[PASS] test_expect_fail\n%!"
 
+let test_stdout_to_capture () =
+  let dir = Filename.temp_dir "ravel_p2_stdout_" "" in
+  let state_dir = Filename.concat dir ".ravel" in
+  let config = Sched.default_config ~state_dir () in
+  let src = Filename.concat dir "in.txt" in
+  let out = Filename.concat dir "captured.txt" in
+  let fail_out = Filename.concat dir "should_not_exist.txt" in
+  write_file src "payload_v1";
+
+  let mk_reg () =
+    let reg = Sched.create_registry () in
+    Sched.add_rule reg "cap" (fun () ->
+      let inp = Effects.input_file src in
+      Effects.exec1 ~tag:"cat-cap" ~inputs:[inp] ~stdout_to:out ~out "cat" [src]);
+    Sched.add_rule reg "cap_fail" (fun () ->
+      Effects.exec1 ~tag:"cat-fail" ~stdout_to:fail_out ~out:fail_out "sh"
+        ["-c"; "echo partial; exit 1"]);
+    reg
+  in
+
+  let r1 = Sched.run ~config ~shared_dir:None (mk_reg ()) "cap" in
+  assert (r1.execs_run = 1);
+  assert (read_file out = "payload_v1");
+
+  let r2 = Sched.run ~config ~shared_dir:None (mk_reg ()) "cap" in
+  assert (r2.execs_run = 0);
+
+  Unix.unlink out;
+  let r3 = Sched.run ~config ~shared_dir:None (mk_reg ()) "cap" in
+  assert (r3.execs_run = 0);
+  assert (read_file out = "payload_v1");
+
+  write_file src "payload_v2";
+  let r4 = Sched.run ~config ~shared_dir:None (mk_reg ()) "cap" in
+  assert (r4.execs_run = 1);
+  assert (read_file out = "payload_v2");
+
+  let failed =
+    try ignore (Sched.run ~config ~shared_dir:None (mk_reg ()) "cap_fail"); false
+    with Sched.Exec_failed { code = 1; _ } -> true
+  in
+  assert failed;
+  assert (not (Sys.file_exists fail_out));
+  Printf.printf "[PASS] test_stdout_to_capture\n%!"
+
 let () =
   test_effects_ergonomics ();
   test_write_conflict_and_flight_recorder ();
@@ -701,4 +746,5 @@ let () =
   test_shared_cas_cross_project ();
   test_per_slot_rss_and_critical_dispatch ();
   test_exec_check ();
-  test_expect_fail ()
+  test_expect_fail ();
+  test_stdout_to_capture ()

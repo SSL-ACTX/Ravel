@@ -63,6 +63,8 @@ type t = {
   tag_rss : (string, int) Hashtbl.t;
   slot_rss : (string * string, int) Hashtbl.t;
   slot_ms : (string * string, int) Hashtbl.t;
+  stale_rules : (string, unit) Hashtbl.t;
+  mutable stale_dirty : bool;
   mutable log_oc : out_channel option;
   mutable log_bytes : int;
   mutable dirty : bool;
@@ -353,6 +355,33 @@ let write_frame oc entry =
   flush oc;
   String.length frame
 
+let stale_rules_path state_dir = Filename.concat state_dir "rules.stale"
+
+let load_stale_rules state_dir tbl =
+  let p = stale_rules_path state_dir in
+  if Sys.file_exists p then
+    try
+      let data = In_channel.with_open_bin p In_channel.input_all in
+      String.split_on_char '\n' data
+      |> List.iter (fun line ->
+        if line <> "" then Hashtbl.replace tbl line ())
+    with _ -> ()
+
+let save_stale_rules t =
+  let p = stale_rules_path t.state_dir in
+  if Hashtbl.length t.stale_rules = 0 then begin
+    if Sys.file_exists p then (try Unix.unlink p with Unix.Unix_error _ -> ())
+  end else begin
+    let tmp = p ^ Printf.sprintf ".tmp.%d" (Unix.getpid ()) in
+    let oc = open_out_bin tmp in
+    Hashtbl.iter (fun k _ -> output_string oc k; output_char oc '\n') t.stale_rules;
+    close_out oc;
+    Unix.rename tmp p
+  end;
+  t.stale_dirty <- false
+
+let is_rule_stale t key = Hashtbl.mem t.stale_rules key
+
 let sync_rules_epoch t epoch =
   let epoch_path = Filename.concat t.state_dir "rules.epoch" in
   let prev =
@@ -361,8 +390,12 @@ let sync_rules_epoch t epoch =
     else None
   in
   if prev <> Some epoch then begin
-    Hashtbl.clear t.rules;
-    t.dirty <- true;
+    (* NOTE: Keep t.rules intact so partial builds after manifest/helper edits
+       do not cause GC to prune live exec records and CAS blobs for untouched rules.
+       Instead, mark existing rules as stale so they re-evaluate their rule body
+       and hit the exec CAS on unchanged commands. *)
+    Hashtbl.iter (fun k _ -> Hashtbl.replace t.stale_rules k ()) t.rules;
+    save_stale_rules t;
     Out_channel.with_open_bin epoch_path (fun oc -> output_string oc (epoch ^ "\n"))
   end
 
@@ -381,7 +414,8 @@ let compact t =
   write_header log_oc magic_log;
   t.log_oc <- Some log_oc;
   t.log_bytes <- 6;
-  t.dirty <- false
+  t.dirty <- false;
+  if t.stale_dirty then save_stale_rules t
 
 let open_store state_dir =
   ensure_dir state_dir;
@@ -398,10 +432,13 @@ let open_store state_dir =
     tag_rss = Hashtbl.create 32;
     slot_rss = Hashtbl.create 128;
     slot_ms = Hashtbl.create 128;
+    stale_rules = Hashtbl.create 64;
+    stale_dirty = false;
     log_oc = None;
     log_bytes = 0;
     dirty = false;
   } in
+  load_stale_rules state_dir t.stale_rules;
   ignore (load_framed_file t snap_path magic_snap);
   let valid_log_end = load_framed_file t log_path magic_log in
   if valid_log_end = 0 then begin
@@ -434,10 +471,13 @@ let load_readonly state_dir =
     tag_rss = Hashtbl.create 32;
     slot_rss = Hashtbl.create 128;
     slot_ms = Hashtbl.create 128;
+    stale_rules = Hashtbl.create 64;
+    stale_dirty = false;
     log_oc = None;
     log_bytes = 0;
     dirty = false;
   } in
+  load_stale_rules state_dir t.stale_rules;
   ignore (load_framed_file t snap_path magic_snap);
   ignore (load_framed_file t log_path magic_log);
   t
@@ -457,6 +497,8 @@ let load_baseline state_dir =
       tag_rss = Hashtbl.create 32;
     slot_rss = Hashtbl.create 128;
     slot_ms = Hashtbl.create 128;
+      stale_rules = Hashtbl.create 64;
+      stale_dirty = false;
       log_oc = None;
       log_bytes = 0;
       dirty = false;
@@ -567,7 +609,12 @@ let append_entry t entry =
     t.log_bytes <- t.log_bytes + write_frame oc entry;
     if t.log_bytes > 4 * 1024 * 1024 then compact t
 
-let record_rule t r = append_entry t (Rule_entry r)
+let record_rule t r =
+  if Hashtbl.mem t.stale_rules r.rule_key then begin
+    Hashtbl.remove t.stale_rules r.rule_key;
+    t.stale_dirty <- true
+  end;
+  append_entry t (Rule_entry r)
 let record_exec t e = append_entry t (Exec_entry e)
 let record_oracle t o = append_entry t (Oracle_entry o)
 let record_queries t key qs = if qs <> [] then append_entry t (Query_entry { eq_exec_key = key; eq_queries = qs })
@@ -582,7 +629,8 @@ let prune_unreferenced_execs t ~keep_exec_keys =
   compact t
 
 let close t =
-  if t.dirty && t.log_bytes > 256 * 1024 then compact t;
+  if t.dirty && t.log_bytes > 256 * 1024 then compact t
+  else if t.stale_dirty then save_stale_rules t;
   match t.log_oc with
   | Some oc -> close_out oc; t.log_oc <- None
   | None -> ()

@@ -1,7 +1,7 @@
 open Ravel_kernel
 
 let ravel_version = "0.1.0"
-let ravel_abi_tag = "RAVEL_ABI_V24"
+let ravel_abi_tag = "RAVEL_ABI_V1"
 
 let kernel_modules =
   ["digest"; "proc"; "artifact"; "effects"; "cas"; "trace"; "mem"; "sched"; "handlers"; "driver"]
@@ -654,19 +654,23 @@ let compile_and_exec manifest_path forward_args ~fast ~state_dir_rel =
         | Some o -> (true, o)
         | None -> failwith "No ocamlopt or ocamlc compiler found on PATH")
   in
+  let b_manifest = Digest.Builder.create "MANIFEST_EPOCH_V1" in
+  let helper_files = discover_manifest_helpers manifest_path in
+  Digest.Builder.add_digest b_manifest (Digest.file manifest_path);
+  Digest.Builder.add_int b_manifest (List.length helper_files);
+  List.iter (fun p ->
+    Digest.Builder.add_str b_manifest p;
+    Digest.Builder.add_digest b_manifest (Digest.file p)
+  ) helper_files;
+  let manifest_epoch = Digest.to_hex (Digest.Builder.finish b_manifest) in
+
   let b_fast = Digest.Builder.create "DRV_FAST_V2" in
   Digest.Builder.add_str b_fast ravel_abi_tag;
   (if Sys.file_exists Sys.executable_name && not (Sys.is_directory Sys.executable_name) then
     Digest.Builder.add_digest b_fast (Digest.file Sys.executable_name));
   Digest.Builder.add_str b_fast (if native then "native" else "byte");
   Digest.Builder.add_str b_fast compiler;
-  let helper_files = discover_manifest_helpers manifest_path in
-  Digest.Builder.add_digest b_fast (Digest.file manifest_path);
-  Digest.Builder.add_int b_fast (List.length helper_files);
-  List.iter (fun p ->
-    Digest.Builder.add_str b_fast p;
-    Digest.Builder.add_digest b_fast (Digest.file p)
-  ) helper_files;
+  Digest.Builder.add_str b_fast manifest_epoch;
   let fast_hash = Digest.to_hex (Digest.Builder.finish b_fast) in
 
   let up_to_date =
@@ -731,7 +735,7 @@ let compile_and_exec manifest_path forward_args ~fast ~state_dir_rel =
     end;
     Out_channel.with_open_bin drv_hash_file (fun oc -> output_string oc (fast_hash ^ "\n"))
   end;
-  Unix.putenv "RAVEL_DRIVER_EPOCH" fast_hash;
+  Unix.putenv "RAVEL_DRIVER_EPOCH" manifest_epoch;
 
   Sys.chdir root;
   let argv = Array.of_list (drv_exe :: forward_args) in

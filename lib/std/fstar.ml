@@ -168,7 +168,6 @@ let check
   ignore (Effects.read_file src);
   let fsti =
     if String.ends_with ~suffix:".fst" src then Some (src ^ "i")
-    else if String.ends_with ~suffix:".fsti" src then Some src
     else None
   in
   let fsti_exists =
@@ -223,6 +222,13 @@ let contains_substring s sub =
     in
     lp 0
 
+let write_file_atomic ~dst data =
+  ensure_dir (Filename.dirname dst);
+  let tmp = dst ^ Printf.sprintf ".tmp.%d" (Unix.getpid ()) in
+  Out_channel.with_open_bin tmp (fun oc -> Out_channel.output_string oc data);
+  (try Unix.chmod tmp 0o644 with Unix.Unix_error _ -> ());
+  Unix.rename tmp dst
+
 let ensure_file_copied ~src ~dst =
   ensure_dir (Filename.dirname dst);
   let need_copy =
@@ -232,7 +238,7 @@ let ensure_file_copied ~src ~dst =
   in
   if need_copy then begin
     let data = In_channel.with_open_bin src In_channel.input_all in
-    Out_channel.with_open_bin dst (fun oc -> Out_channel.output_string oc data)
+    write_file_atomic ~dst data
   end
 
 let fstar_arch_version_tag ~env ~fstar =
@@ -303,7 +309,7 @@ let register_tree
       Option.map (fun d -> Filename.concat d (Lazy.force arch_ver_tag)) base_dir_opt
     in
     let refresh = Sys.getenv_opt "RAVEL_REFRESH_PERMA" = Some "1" in
-    (dir_opt, pats, refresh)
+    (base_dir_opt, dir_opt, pats, refresh)
   in
   let matches_perma pats src target =
     let base = Filename.basename target in
@@ -343,20 +349,68 @@ let register_tree
       cached_graph := Some (sig_now, tbl);
       tbl
   in
+  let perma_src_sig ~fsti_opt src =
+    let b = Digest.Builder.create "FSTAR_PERMA_SRC_V2" in
+    Digest.Builder.add_str b (Filename.basename src);
+    Digest.Builder.add_digest b (Digest.file src);
+    (match fsti_opt with
+    | Some p when Sys.file_exists p && not (Sys.is_directory p) ->
+      Digest.Builder.add_str b (Filename.basename p);
+      Digest.Builder.add_digest b (Digest.file p)
+    | _ -> ());
+    Digest.to_hex (Digest.Builder.finish b)
+  in
   let check_with_perma ~deps ~out src =
-    let dir_opt, pats, refresh = effective_perma () in
-    match dir_opt with
-    | Some pdir when pats <> [] && matches_perma pats src out ->
-      let perma_file = Filename.concat pdir (Filename.basename out) in
-      if (not refresh) && Sys.file_exists perma_file then begin
+    ignore (Effects.read_file src);
+    let fsti_opt =
+      if String.ends_with ~suffix:".fst" src then
+        let p = src ^ "i" in
+        if Sys.file_exists p && not (Sys.is_directory p) then (ignore (Effects.read_file p); Some p)
+        else None
+      else None
+    in
+    let base_dir_opt, dir_opt, pats, refresh = effective_perma () in
+    let perma_candidates =
+      let base = Filename.basename out in
+      match dir_opt, base_dir_opt with
+      | Some d1, Some d0 when d1 <> d0 -> [Filename.concat d1 base; Filename.concat d0 base]
+      | Some d, _ | None, Some d -> [Filename.concat d base]
+      | None, None -> []
+    in
+    let existing_perma = List.find_opt (fun p -> Sys.file_exists p && not (Sys.is_directory p)) perma_candidates in
+    match base_dir_opt with
+    | Some _ when pats <> [] && matches_perma pats src out ->
+      let expected_sig = perma_src_sig ~fsti_opt src in
+      let sig_matches, perma_file =
+        match existing_perma with
+        | Some pf when not refresh ->
+          let sig_file = pf ^ ".sig" in
+          if Sys.file_exists sig_file then
+            let ok =
+              try String.trim (In_channel.with_open_bin sig_file In_channel.input_all) = expected_sig
+              with _ -> false
+            in
+            (ok, pf)
+          else begin
+            (* Pre-existing perma file without .sig: adopt and preserve it *)
+            write_file_atomic ~dst:sig_file (expected_sig ^ "\n");
+            (true, pf)
+          end
+        | _ -> (false, "")
+      in
+      if sig_matches then begin
         ensure_file_copied ~src:perma_file ~dst:out;
-        Artifact.of_file out
+        let cutoff = Option.map Digest.file fsti_opt in
+        Artifact.of_file ?cutoff out
       end else begin
         let art =
           check ~env ~fstar ~includes ~cache_dir:cache_norm ?warn_error ~flags:full_flags
             ~mem_hint_kb ~deps ~out src
         in
-        ensure_file_copied ~src:art.path ~dst:perma_file;
+        let target_dir = match dir_opt with Some d -> d | None -> Option.get base_dir_opt in
+        let dst_perma = Filename.concat target_dir (Filename.basename out) in
+        ensure_file_copied ~src:art.path ~dst:dst_perma;
+        write_file_atomic ~dst:(dst_perma ^ ".sig") (expected_sig ^ "\n");
         art
       end
     | _ ->
@@ -376,29 +430,16 @@ let register_tree
           if Sys.file_exists target then Artifact.of_file target
           else failwith ("Fstar.register_tree: unknown target " ^ target)
         | Some (src, dep_checked) ->
-          let dir_opt, pats, refresh = effective_perma () in
-          let perma_hit =
-            match dir_opt with
-            | Some pdir when (not refresh) && pats <> [] && matches_perma pats src target ->
-              let pf = Filename.concat pdir (Filename.basename target) in
-              if Sys.file_exists pf then Some pf else None
-            | _ -> None
+          let local_deps, ext_deps = List.partition (Hashtbl.mem graph) dep_checked in
+          let dep_arts =
+            Effects.par_map (fun d -> Effects.need_cutoff (checked_prefix ^ d)) local_deps
           in
-          match perma_hit with
-          | Some pf ->
-            ensure_file_copied ~src:pf ~dst:target;
-            Artifact.of_file target
-          | None ->
-            let local_deps, ext_deps = List.partition (Hashtbl.mem graph) dep_checked in
-            let dep_arts =
-              Effects.par_map (fun d -> Effects.need_cutoff (checked_prefix ^ d)) local_deps
-            in
-            let ext_arts =
-              List.filter_map (fun d ->
-                if Sys.file_exists d then Some (Artifact.of_file d) else None
-              ) ext_deps
-            in
-            check_with_perma ~deps:(dep_arts @ ext_arts) ~out:target src)
+          let ext_arts =
+            List.filter_map (fun d ->
+              if Sys.file_exists d then Some (Artifact.of_file d) else None
+            ) ext_deps
+          in
+          check_with_perma ~deps:(dep_arts @ ext_arts) ~out:target src)
     else if String.starts_with ~prefix:rule_prefix key then
       let entry =
         String.sub key (String.length rule_prefix) (String.length key - String.length rule_prefix)
@@ -546,6 +587,29 @@ let runtime_app_dir ?(env = Env.current ()) ?(fstar = "fstar.exe") () =
     in
     let root = Filename.dirname (Filename.dirname exe) in
     Filename.concat root "lib/fstar/lib/app")
+
+let locate_lib ?(env = Env.current ()) ?(fstar = "fstar.exe") () =
+  let tool_sig = tool_fingerprint env fstar in
+  Effects.oracle ~persist:true ~id:"fstar.locate_lib" ~input:(fstar ^ "\000" ^ tool_sig) (fun () ->
+    String.trim (Env.run_capture ~env fstar ["--locate_lib"]))
+
+let locate_file ?(env = Env.current ()) ?(fstar = "fstar.exe") ?(includes = []) ?(flags = []) filename =
+  let tool_sig = tool_fingerprint env fstar in
+  let tree_sig_raw =
+    Effects.oracle ~persist:false ~id:"fstar.locate_dir_sig"
+      ~input:(String.concat "\000" includes) (fun () ->
+        Digest.to_raw_bytes (hash_fst_dirs includes []))
+  in
+  let input =
+    String.concat "\000" ([tool_sig; tree_sig_raw; filename] @ includes @ flags)
+  in
+  let raw =
+    Effects.oracle ~persist:true ~id:"fstar.locate_file" ~input (fun () ->
+      try
+        String.trim (Env.run_capture ~env fstar (inc_flags includes @ flags @ ["--locate_file"; filename]))
+      with Failure _ -> "")
+  in
+  if raw = "" then None else Some raw
 
 let list_ml_sorted dir =
   if Sys.file_exists dir && Sys.is_directory dir then

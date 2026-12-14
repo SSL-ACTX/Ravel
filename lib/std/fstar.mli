@@ -109,6 +109,16 @@ val extract_c :
   string ->
   Artifact.t
 
+val locate_lib : ?env:Env.t -> ?fstar:string -> unit -> string
+
+val locate_file :
+  ?env:Env.t ->
+  ?fstar:string ->
+  ?includes:string list ->
+  ?flags:string list ->
+  string ->
+  string option
+
 val runtime_app_dir : ?env:Env.t -> ?fstar:string -> unit -> string
 
 val env : ?id:string -> ?fstar:string -> ?base:Env.t -> unit -> Env.t

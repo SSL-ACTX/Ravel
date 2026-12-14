@@ -35,6 +35,7 @@ val set_tag_limit : registry -> string -> int -> unit
 val resolve_rule_opt : registry -> string -> (unit -> Artifact.t) option
 val list_rules : registry -> string list
 val compute_exec_key : Effects.exec_spec -> Digest.t
+val is_volatile_env_var : string -> bool
 
 type config = {
   state_dir : string;
@@ -61,7 +62,7 @@ type run_result = {
   execs_run : int;
 }
 
-val run : ?config:config -> ?shared_dir:string option -> ?force_tags:string list -> ?on_event:(event -> unit) -> ?should_abort:(unit -> bool) -> registry -> string -> run_result
+val run : ?config:config -> ?shared_dir:string option -> ?force_tags:string list -> ?force:bool -> ?force_targets:string list -> ?on_event:(event -> unit) -> ?should_abort:(unit -> bool) -> registry -> string -> run_result
 
 type exec_hook = {
   match_tag : string -> bool;
