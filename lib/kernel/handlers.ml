@@ -217,6 +217,9 @@ let explain_why ?(state_dir = ".ravel") reg root_key =
       | Some r -> r
       | None ->
         let reasons =
+          if Trace.is_rule_stale trace key then
+            [Printf.sprintf "%s: manifest/helper changed (stale rule epoch)" key]
+          else
           match Trace.find_rule trace key with
           | None -> [Printf.sprintf "%s: no previous build record in trace" key]
           | Some r ->

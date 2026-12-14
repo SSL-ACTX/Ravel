@@ -14,8 +14,30 @@ let current () =
 let sanitized ?(extra_volatile = []) () =
   let is_volatile k =
     k = "_" || k = "OLDPWD" || k = "PWD" || k = "SHLVL"
+    || k = "TERM" || k = "COLORTERM" || k = "TTY" || k = "WINDOWID"
+    || k = "PAGER" || k = "EDITOR" || k = "VISUAL"
+    || k = "HISTFILE" || k = "HISTSIZE" || k = "SAVEHIST"
+    || k = "LS_COLORS" || k = "LSCOLORS" || k = "EZA_COLORS" || k = "GREP_COLORS"
+    || k = "NO_COLOR" || k = "CLICOLOR" || k = "CLICOLOR_FORCE" || k = "FORCE_COLOR"
+    || k = "CARGO_TERM_COLOR"
+    || k = "PS1" || k = "RPROMPT"
+    || k = "DISPLAY" || k = "WAYLAND_DISPLAY" || k = "SESSION_MANAGER"
+    || k = "DBUS_SESSION_BUS_ADDRESS" || k = "XDG_RUNTIME_DIR"
     || String.starts_with ~prefix:"SHELL_CMD" k
     || String.starts_with ~prefix:"TERMUX_APP" k
+    || String.starts_with ~prefix:"TERM_" k
+    || String.starts_with ~prefix:"ITERM_" k
+    || String.starts_with ~prefix:"STARSHIP_" k
+    || String.starts_with ~prefix:"CAUSM_" k
+    || String.starts_with ~prefix:"SHELL" k
+    || String.starts_with ~prefix:"ANTIGRAVITY_" k
+    || String.starts_with ~prefix:"GEMINI_" k
+    || String.starts_with ~prefix:"SSH_" k
+    || String.starts_with ~prefix:"TMUX" k
+    || String.starts_with ~prefix:"XDG_SESSION_" k
+    || k = "RAVEL_DRIVER_EPOCH" || k = "RAVEL_SHARED_CAS"
+    || k = "RAVEL_PERMA" || k = "RAVEL_PERMA_DIR" || k = "RAVEL_REFRESH_PERMA"
+    || String.starts_with ~prefix:"ANDROID_SOCKET_" k
     || String.ends_with ~suffix:"_PID" k
     || List.mem k extra_volatile
   in

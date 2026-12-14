@@ -149,6 +149,32 @@ type run_result = {
   execs_run : int;
 }
 
+let is_volatile_env_var k =
+  k = "_" || k = "OLDPWD" || k = "PWD" || k = "SHLVL"
+  || k = "TERM" || k = "COLORTERM" || k = "TTY" || k = "WINDOWID"
+  || k = "PAGER" || k = "EDITOR" || k = "VISUAL"
+  || k = "HISTFILE" || k = "HISTSIZE" || k = "SAVEHIST"
+  || k = "LS_COLORS" || k = "LSCOLORS" || k = "EZA_COLORS" || k = "GREP_COLORS"
+  || k = "NO_COLOR" || k = "CLICOLOR" || k = "CLICOLOR_FORCE" || k = "FORCE_COLOR"
+  || k = "CARGO_TERM_COLOR"
+  || k = "PS1" || k = "RPROMPT"
+  || k = "DISPLAY" || k = "WAYLAND_DISPLAY" || k = "SESSION_MANAGER"
+  || k = "DBUS_SESSION_BUS_ADDRESS" || k = "XDG_RUNTIME_DIR"
+  || String.starts_with ~prefix:"SHELL" k
+  || String.starts_with ~prefix:"TERMUX_" k
+  || String.starts_with ~prefix:"TERM_" k
+  || String.starts_with ~prefix:"ITERM_" k
+  || String.starts_with ~prefix:"STARSHIP_" k
+  || String.starts_with ~prefix:"ANTIGRAVITY_" k
+  || String.starts_with ~prefix:"GEMINI_" k
+  || String.starts_with ~prefix:"SSH_" k
+  || String.starts_with ~prefix:"TMUX" k
+  || String.starts_with ~prefix:"XDG_SESSION_" k
+  || String.starts_with ~prefix:"RAVEL_" k
+  || String.starts_with ~prefix:"CAUSM_" k
+  || String.starts_with ~prefix:"ANDROID_SOCKET_" k
+  || String.ends_with ~suffix:"_PID" k
+
 let compiler_tools : string list ref = ref [
   "ocamlopt"; "ocamlc"; "ocamlfind"; "clang"; "gcc"; "cc"; "ar"; "cargo"; "rustc"
 ]
@@ -187,13 +213,7 @@ let compute_exec_key (s : Effects.exec_spec) =
       end
   ) s.args;
   let clean_env =
-    List.filter (fun (k, _) ->
-      k <> "RAVEL_DRIVER_EPOCH" && k <> "RAVEL_SHARED_CAS"
-      && not (String.starts_with ~prefix:"PWD" k)
-      && not (String.starts_with ~prefix:"OLDPWD" k)
-      && not (String.starts_with ~prefix:"SHLVL" k)
-      && not (String.starts_with ~prefix:"_" k)
-    ) s.env
+    List.filter (fun (k, _) -> not (is_volatile_env_var k)) s.env
   in
   Digest.Builder.add_kv_sorted b clean_env;
   Digest.Builder.add_opt_str b s.cwd;
@@ -233,13 +253,7 @@ let compute_exec_fingerprint (s : Effects.exec_spec) exec_key : exec_fingerprint
   let b_args = Digest.Builder.create "FP_ARGS" in
   Digest.Builder.add_str_list b_args s.args;
   let clean_env =
-    List.filter (fun (k, _) ->
-      k <> "RAVEL_DRIVER_EPOCH" && k <> "RAVEL_SHARED_CAS"
-      && not (String.starts_with ~prefix:"PWD" k)
-      && not (String.starts_with ~prefix:"OLDPWD" k)
-      && not (String.starts_with ~prefix:"SHLVL" k)
-      && not (String.starts_with ~prefix:"_" k)
-    ) s.env
+    List.filter (fun (k, _) -> not (is_volatile_env_var k)) s.env
   in
   let b_env = Digest.Builder.create "FP_ENV" in
   Digest.Builder.add_kv_sorted b_env clean_env;
@@ -426,7 +440,7 @@ let apply_filter_opt fn_opt text =
       | [] -> ""
       | kept -> String.concat "\n" kept ^ "\n"
 
-let run ?(config = default_config ()) ?(shared_dir = Trace.shared_dir ()) ?(force_tags = []) ?on_event ?(should_abort = fun () -> false) reg root_key =
+let run ?(config = default_config ()) ?(shared_dir = Trace.shared_dir ()) ?(force_tags = []) ?(force = false) ?(force_targets = []) ?on_event ?(should_abort = fun () -> false) reg root_key =
   Digest.with_stat_cache ~state_dir:config.state_dir (fun () ->
   let run_t0 = Unix.gettimeofday () in
   let flight_lines : string list ref = ref [] in
@@ -472,6 +486,34 @@ let run ?(config = default_config ()) ?(shared_dir = Trace.shared_dir ()) ?(forc
   in
   Trace.sync_rules_epoch trace exe_epoch;
   let blevel_tbl = Trace.compute_blevels trace in
+
+  let contains_sub s sub =
+    let slen = String.length s in
+    let sublen = String.length sub in
+    if sublen = 0 then true
+    else if sublen > slen then false
+    else
+      let rec loop i =
+        if i + sublen > slen then false
+        else if String.sub s i sublen = sub then true
+        else loop (i + 1)
+      in
+      loop 0
+  in
+  let is_forced_key k =
+    if force_targets <> [] then
+      List.exists (fun target ->
+        k = target
+        || String.starts_with ~prefix:"__cli_" k
+        || (String.contains target ':' &&
+            let colon = String.index target ':' in
+            let suffix = String.sub target (colon + 1) (String.length target - colon - 1) in
+            suffix <> "" && contains_sub k suffix)
+      ) force_targets
+    else if force then
+      k = root_key || String.starts_with ~prefix:"__cli_" k
+    else false
+  in
 
   let memo : (string, node_state) Hashtbl.t = Hashtbl.create 64 in
   let deps_by_rule : (string, Trace.dep_obs list) Hashtbl.t = Hashtbl.create 64 in
@@ -582,7 +624,7 @@ let run ?(config = default_config ()) ?(shared_dir = Trace.shared_dir ()) ?(forc
               Some
                 (fun (k : (a, unit) continuation) ->
                   let exec_key = compute_exec_key spec in
-                  let force_this = List.mem spec.tag force_tags in
+                  let force_this = is_forced_key rule_key || List.mem spec.tag force_tags in
                   let local_hit =
                     if force_this then None else
                     (match Trace.find_exec trace exec_key with
@@ -814,10 +856,14 @@ let run ?(config = default_config ()) ?(shared_dir = Trace.shared_dir ()) ?(forc
             with exn -> finish_err exn)
           finish_err
     in
-    let force_rule = force_tags <> [] && (String.starts_with ~prefix:"test:" key || key = "test" || key = "tests") in
-    match (if force_rule || String.starts_with ~prefix:"__cli_" key then None else Trace.find_rule trace key) with
+    let force_rule =
+      is_forced_key key
+      || (force_tags <> [] && (String.starts_with ~prefix:"test:" key || key = "test" || key = "tests"))
+    in
+    let stale_rule = Trace.is_rule_stale trace key in
+    match (if force_rule || stale_rule || String.starts_with ~prefix:"__cli_" key then None else Trace.find_rule trace key) with
     | None ->
-      trace_log "RULE-MISS" key "no trace record";
+      trace_log "RULE-MISS" key (if stale_rule then "manifest changed (stale epoch)" else "no trace record");
       run_fresh ()
     | Some cached_rec ->
       let val_obs_ref = ref [] in

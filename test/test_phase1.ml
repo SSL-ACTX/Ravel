@@ -110,8 +110,12 @@ let test_pgid_sigkill_tree () =
   let grandchild_pid = wait_pid_file 100 in
   assert (Proc.pid_alive grandchild_pid);
   Proc.kill_pgid h;
-  Unix.sleepf 0.02;
-  assert (not (Proc.pid_alive grandchild_pid));
+  let rec wait_dead pid tries =
+    if not (Proc.pid_alive pid) then ()
+    else if tries > 0 then (Unix.sleepf 0.01; wait_dead pid (tries - 1))
+    else assert (not (Proc.pid_alive pid))
+  in
+  wait_dead grandchild_pid 50;
   Printf.printf "[PASS] test_pgid_sigkill_tree\n%!"
 
 let test_should_abort_kills_pgid () =
@@ -131,9 +135,13 @@ let test_should_abort_kills_pgid () =
     with Sched.Build_aborted -> true
   in
   assert aborted;
-  Unix.sleepf 0.03;
   let gpid = int_of_string (String.trim (In_channel.with_open_bin pid_file In_channel.input_all)) in
-  assert (not (Proc.pid_alive gpid));
+  let rec wait_dead pid tries =
+    if not (Proc.pid_alive pid) then ()
+    else if tries > 0 then (Unix.sleepf 0.01; wait_dead pid (tries - 1))
+    else assert (not (Proc.pid_alive pid))
+  in
+  wait_dead gpid 50;
   Printf.printf "[PASS] test_should_abort_kills_pgid\n%!"
 
 let () =

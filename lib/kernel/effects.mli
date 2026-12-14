@@ -23,6 +23,7 @@ type _ Effect.t +=
   | Oracle : { id : string; input : string; persist : bool; fn : unit -> string } -> string Effect.t
   | Par : (unit -> 'a) list -> 'a list Effect.t
 
+val is_volatile_env_var : string -> bool
 val need : string -> Artifact.t
 val need_cutoff : string -> Artifact.t
 val read_file : string -> string

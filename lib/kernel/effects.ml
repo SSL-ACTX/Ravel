@@ -34,13 +34,42 @@ let input_file ?cutoff path =
 let input_files paths =
   List.map (fun p -> input_file p) paths
 
+let is_volatile_env_var k =
+  k = "_" || k = "OLDPWD" || k = "PWD" || k = "SHLVL"
+  || k = "TERM" || k = "COLORTERM" || k = "TTY" || k = "WINDOWID"
+  || k = "PAGER" || k = "EDITOR" || k = "VISUAL"
+  || k = "HISTFILE" || k = "HISTSIZE" || k = "SAVEHIST"
+  || k = "LS_COLORS" || k = "LSCOLORS" || k = "EZA_COLORS" || k = "GREP_COLORS"
+  || k = "NO_COLOR" || k = "CLICOLOR" || k = "CLICOLOR_FORCE" || k = "FORCE_COLOR"
+  || k = "CARGO_TERM_COLOR"
+  || k = "PS1" || k = "RPROMPT"
+  || k = "DISPLAY" || k = "WAYLAND_DISPLAY" || k = "SESSION_MANAGER"
+  || k = "DBUS_SESSION_BUS_ADDRESS" || k = "XDG_RUNTIME_DIR"
+  || String.starts_with ~prefix:"SHELL" k
+  || String.starts_with ~prefix:"TERMUX_" k
+  || String.starts_with ~prefix:"TERM_" k
+  || String.starts_with ~prefix:"ITERM_" k
+  || String.starts_with ~prefix:"STARSHIP_" k
+  || String.starts_with ~prefix:"ANTIGRAVITY_" k
+  || String.starts_with ~prefix:"GEMINI_" k
+  || String.starts_with ~prefix:"SSH_" k
+  || String.starts_with ~prefix:"TMUX" k
+  || String.starts_with ~prefix:"XDG_SESSION_" k
+  || String.starts_with ~prefix:"RAVEL_" k
+  || String.starts_with ~prefix:"CAUSM_" k
+  || String.starts_with ~prefix:"ANDROID_SOCKET_" k
+  || String.ends_with ~suffix:"_PID" k
+
 let default_env () =
   Unix.environment ()
   |> Array.to_list
   |> List.filter_map (fun s ->
     match String.index_opt s '=' with
     | None -> None
-    | Some i -> Some (String.sub s 0 i, String.sub s (i + 1) (String.length s - i - 1)))
+    | Some i ->
+      let k = String.sub s 0 i in
+      if is_volatile_env_var k then None
+      else Some (k, String.sub s (i + 1) (String.length s - i - 1)))
 
 let exec
     ?(tag = "exec")

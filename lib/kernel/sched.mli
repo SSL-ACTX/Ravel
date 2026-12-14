@@ -61,7 +61,7 @@ type run_result = {
   execs_run : int;
 }
 
-val run : ?config:config -> ?shared_dir:string option -> ?force_tags:string list -> ?on_event:(event -> unit) -> ?should_abort:(unit -> bool) -> registry -> string -> run_result
+val run : ?config:config -> ?shared_dir:string option -> ?force_tags:string list -> ?force:bool -> ?force_targets:string list -> ?on_event:(event -> unit) -> ?should_abort:(unit -> bool) -> registry -> string -> run_result
 
 type exec_hook = {
   match_tag : string -> bool;
